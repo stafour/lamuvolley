@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <title>LamuVolley (Final)</title>
+    <style>
+        body { margin: 0; background-color: #000; display: flex; flex-direction: column; justify-content: center; align-items: center; height: 100vh; font-family: sans-serif; }
+        h1 { color: #FFD700; margin-bottom: 10px; }
+        h2 { color: white; margin-top: 0; margin-bottom: 10px; font-weight: normal; }
+        canvas { background-color: #87CEEB; border: 5px solid #DEB887; cursor: pointer; }
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+    <h1 id="gameTitle">LamuVolley</h1>
+    <h2 id="scoreDisplay">Set: 0-0 | Score: 0-0</h2>
+    <canvas id="gameCanvas" width="800" height="400"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreDisplay = document.getElementById('scoreDisplay');
+        const gameTitle = document.getElementById('gameTitle');
+
+        // GÜNCELLEME: Fizik sabitleri düşürüldü
+        const GRAVITY = 0.45;
+        const JUMP_FORCE = -11;
+        const PLAYER_SPEED = 5;
+        const AI_SMOOTHING = 0.12;
+        const HIT_POWER = 7;
+
+        const playerCowImg = new Image(); const aiCowImg = new Image(); const ballImg = new Image();
+        const logo1Img = new Image(); const logo2Img = new Image(); const startScreenImg = new Image();
+        playerCowImg.src = 'inek.png'; aiCowImg.src = 'ai_inek.png'; ballImg.src = 'top.png';
+        logo1Img.src = 'logo1.png'; logo2Img.src = 'logo2.png'; startScreenImg.src = 'start.png';
+
+        let imagesLoaded = 0;
+        function onImageLoad() {
+            imagesLoaded++;
+            if (imagesLoaded === 6) { gameLoop(); }
+        }
+        playerCowImg.onload = onImageLoad; aiCowImg.onload = onImageLoad; ballImg.onload = onImageLoad;
+        logo1Img.onload = onImageLoad; logo2Img.onload = onImageLoad; startScreenImg.onload = onImageLoad;
+        
+        const player = { x: 100, y: 350, width: 80, height: 60, vx: 0, vy: 0, onGround: false, touchCount: 0 };
+        const ai = { x: 620, y: 350, width: 80, height: 60, vx: 0, vy: 0, onGround: false, touchCount: 0 };
+        const ball = { x: 150, y: 200, width: 40, height: 40, vx: 2, vy: -5, lastTouched: null, hittable: true };
+        const net = { x: canvas.width / 2 - 5, y: canvas.height - 120, width: 10, height: 100 };
+        const ground = { y: canvas.height - 20 };
+        const startButton = { x: canvas.width / 2 - 100, y: canvas.height - 70, width: 200, height: 50 };
+        const tryAgainButton = { x: canvas.width / 2 - 125, y: canvas.height / 2 + 60, width: 250, height: 50 };
+        
+        let keys = {}; let playerScore = 0, aiScore = 0, playerSetScore = 0, aiSetScore = 0;
+        let gameState = 'startScreen';
+        let mousePos = { x: 0, y: 0 };
+        let nextServer = 'player';
+        let gameOverData = { message: '', color: '' };
+
+        window.addEventListener('keydown', (e) => { keys[e.key.toLowerCase()] = true; });
+        window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+        canvas.addEventListener('mousemove', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            mousePos.x = e.clientX - rect.left;
+            mousePos.y = e.clientY - rect.top;
+        });
+
+        canvas.addEventListener('click', (e) => {
+            if (gameState === 'startScreen' && isMouseOverButton(startButton)) {
+                fullResetAndStart();
+            }
+            if (gameState === 'gameOver' && isMouseOverButton(tryAgainButton)) {
+                gameState = 'startScreen';
+            }
+        });
+
+        function isMouseOverButton(button) {
+            return mousePos.x > button.x && mousePos.x < button.x + button.width &&
+                   mousePos.y > button.y && mousePos.y < button.y + button.height;
+        }
+
+        function startTransition() {
+            gameState = 'getReady';
+            gameTitle.classList.remove('hidden');
+            scoreDisplay.classList.remove('hidden');
+            
+            setTimeout(() => {
+                resetRound(nextServer);
+                gameState = 'playing';
+            }, 2000);
+        }
+
+        function checkCollision(rect1, rect2) { return rect1.x < rect2.x + rect2.width && rect1.x + rect1.width > rect2.x && rect1.y < rect2.y + rect2.height && rect1.y + rect1.height > rect2.y; }
+        function updateScoreUI() { scoreDisplay.innerText = `Set: ${playerSetScore}-${aiSetScore} | Skor: ${playerScore}-${aiScore}`; }
+        
+        function resetRound(server) {
+            ball.lastTouched = null; player.touchCount = 0; ai.touchCount = 0; ball.hittable = true;
+            if (server === 'ai') { 
+                ball.x = 600; 
+                ball.y = 200; 
+                // GÜNCELLEME: Daha yavaş servis
+                ball.vx = -1.5; 
+                ball.vy = -3.5; 
+            } 
+            else { 
+                ball.x = 150; 
+                ball.y = 200; 
+                // GÜNCELLEME: Daha yavaş servis
+                ball.vx = 1.5; 
+                ball.vy = -3.5; 
+            }
+        }
+
+        function givePointTo(winner) {
+            gameState = 'paused';
+            if (winner === 'player') playerScore++; else aiScore++;
+            updateScoreUI();
+            nextServer = winner;
+
+            setTimeout(() => {
+                if (playerScore >= 10 || aiScore >= 10) {
+                    if(playerScore > aiScore) playerSetScore++; else aiSetScore++;
+                    playerScore = 0; aiScore = 0;
+                    if(playerSetScore >= 3 || aiSetScore >= 3) {
+                        gameState = 'gameOver';
+                        if (playerSetScore > aiSetScore) {
+                            gameOverData.message = 'Win!';
+                            gameOverData.color = '#2ecc71';
+                        } else {
+                            gameOverData.message = 'Loss!';
+                            gameOverData.color = '#e74c3c';
+                        }
+                        return;
+                    }
+                }
+                updateScoreUI();
+                startTransition();
+            }, 1000);
+        }
+
+        function fullResetAndStart() {
+            playerScore = 0; aiScore = 0; playerSetScore = 0; aiSetScore = 0;
+            updateScoreUI();
+            nextServer = 'player';
+            startTransition();
+        }
+
+        function updateAI() { const aiMidX = ai.x + ai.width / 2; const ballMidX = ball.x + ball.width / 2; const defensivePos = canvas.width * 0.75; let targetX = ai.x; if (ball.x > canvas.width / 3) { targetX = ballMidX - ai.width / 2; } else { targetX = defensivePos - ai.width / 2; } const minX = net.x + net.width; const maxX = canvas.width - ai.width; if (targetX < minX) targetX = minX; if (targetX > maxX) targetX = maxX; ai.x += (targetX - ai.x) * AI_SMOOTHING; const distance = Math.abs(ballMidX - aiMidX); if (distance < ai.width * 1.5 && ball.y < ai.y && ball.vy > 1 && ai.onGround) { ai.vy = JUMP_FORCE; ai.onGround = false; } }
+        function handleHit(hitter, ball) { let hitAngle = ( (ball.x + ball.width/2) - (hitter.x + hitter.width/2) ) / (hitter.width/2); ball.vx = HIT_POWER * hitAngle; ball.vy = JUMP_FORCE * 1.1 + (hitter.vy * 0.1); if (ball.lastTouched !== hitter.type) hitter.touchCount = 1; else hitter.touchCount++; ball.lastTouched = hitter.type; ball.hittable = false; setTimeout(() => { ball.hittable = true; }, 250); if (hitter.touchCount > 3) { givePointTo(hitter.type === 'player' ? 'ai' : 'player'); } }
+        
+        function update() {
+            if (gameState !== 'playing') return;
+            player.vx = 0; if (keys['a']) player.vx = -PLAYER_SPEED; if (keys['d']) player.vx = PLAYER_SPEED; if (keys[' '] && player.onGround) { player.vy = JUMP_FORCE; player.onGround = false; }
+            player.vy += GRAVITY; player.x += player.vx; player.y += player.vy; if (player.y + player.height > ground.y) { player.y = ground.y - player.height; player.vy = 0; player.onGround = true; }
+            ai.vy += GRAVITY; ai.y += ai.vy; if (ai.y + ai.height > ground.y) { ai.y = ground.y - ai.height; ai.vy = 0; ai.onGround = true; }
+            ball.vy += GRAVITY; ball.x += ball.vx; ball.y += ball.vy;
+            updateAI();
+            if(player.x < 0) player.x = 0; if(player.x + player.width > net.x) player.x = net.x - player.width;
+            if (ball.hittable) { if (checkCollision(ball, player)) { player.type = 'player'; handleHit(player, ball); } if (checkCollision(ball, ai)) { ai.type = 'ai'; handleHit(ai, ball); } }
+            if (ball.y + ball.height > ground.y) { if (ball.x < canvas.width / 2) givePointTo('ai'); else givePointTo('player'); }
+            if (ball.x < 0 || ball.x + ball.width > canvas.width) ball.vx *= -1; if (checkCollision(ball, net)) { ball.vx *= -1.1; if (ball.y + ball.height > net.y && ball.vy > 0) { ball.vy *= -1; } }
+        }
+
+        function drawRoundedRect(x, y, width, height, radius) { ctx.beginPath(); ctx.moveTo(x + radius, y); ctx.lineTo(x + width - radius, y); ctx.quadraticCurveTo(x + width, y, x + width, y + radius); ctx.lineTo(x + width, y + height - radius); ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height); ctx.lineTo(x + radius, y + height); ctx.quadraticCurveTo(x, y + height, x, y + height - radius); ctx.lineTo(x, y + radius); ctx.quadraticCurveTo(x, y, x + radius, y); ctx.closePath(); ctx.fill(); ctx.stroke(); }
+        
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            if (gameState === 'startScreen') {
+                gameTitle.classList.add('hidden'); scoreDisplay.classList.add('hidden');
+                if (startScreenImg.complete) ctx.drawImage(startScreenImg, 0, 0, canvas.width, canvas.height);
+                const isHover = isMouseOverButton(startButton);
+                ctx.fillStyle = isHover ? 'rgba(255, 215, 0, 0.9)' : 'rgba(255, 165, 0, 0.9)';
+                ctx.strokeStyle = 'white'; ctx.lineWidth = 3;
+                drawRoundedRect(startButton.x, startButton.y, startButton.width, startButton.height, 15);
+                ctx.fillStyle = 'white'; ctx.font = '30px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                ctx.fillText('Start', canvas.width / 2, startButton.y + startButton.height / 2);
+                ctx.fillStyle = 'black'; ctx.font = '16px sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+                ctx.fillText('X: ankaragucsuz', 10, canvas.height - 10);
+                ctx.textAlign = 'right';
+                ctx.fillText('Discord: stafour', canvas.width - 10, canvas.height - 10);
+                return;
+            }
+            
+            ctx.globalAlpha = 0.3;
+            if (logo1Img.complete) { ctx.drawImage(logo1Img, 20, 20, 80, 80); }
+            if (logo2Img.complete) { ctx.drawImage(logo2Img, canvas.width - 100, 20, 80, 80); }
+            ctx.globalAlpha = 1.0;
+            
+            ctx.fillStyle = '#DEB887';
+            ctx.fillRect(0, ground.y, canvas.width, 20);
+
+            if (playerCowImg.complete) ctx.drawImage(playerCowImg, player.x, player.y, player.width, player.height);
+            else { ctx.fillStyle = 'white'; ctx.fillRect(player.x, player.y, player.width, player.height); }
+
+            if (aiCowImg.complete) {
+                ctx.save(); ctx.scale(-1, 1);
+                ctx.drawImage(aiCowImg, -ai.x - ai.width, ai.y, ai.width, ai.height);
+                ctx.restore();
+            } else {
+                ctx.fillStyle = 'black'; ctx.fillRect(ai.x, ai.y, ai.width, ai.height); }
+            
+            if (ballImg.complete) ctx.drawImage(ballImg, ball.x, ball.y, ball.width, ball.height);
+            else { ctx.fillStyle = 'yellow'; ctx.fillRect(ball.x, ball.y, ball.width, ball.height); }
+            
+            ctx.fillStyle = 'white';
+            ctx.fillRect(net.x, net.y, net.width, net.height);
+
+            if (gameState === 'paused' || gameState === 'getReady') {
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = 'yellow';
+                ctx.font = '50px sans-serif';
+                ctx.textAlign = 'center';
+                const message = gameState === 'paused' ? 'Score!' : 'Be Ready!';
+                ctx.fillText(message, canvas.width / 2, canvas.height / 2);
+            }
+
+            if (gameState === 'gameOver') {
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = gameOverData.color;
+                ctx.font = '80px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText(gameOverData.message, canvas.width / 2, canvas.height / 2 - 40);
+
+                const isHover = isMouseOverButton(tryAgainButton);
+                ctx.fillStyle = isHover ? 'rgba(255, 255, 255, 0.9)' : 'rgba(255, 255, 255, 0.7)';
+                ctx.strokeStyle = gameOverData.color; ctx.lineWidth = 3;
+                drawRoundedRect(tryAgainButton.x, tryAgainButton.y, tryAgainButton.width, tryAgainButton.height, 15);
+                ctx.fillStyle = 'black';
+                ctx.font = '30px sans-serif';
+                ctx.fillText('Try Again', canvas.width / 2, tryAgainButton.y + tryAgainButton.height / 2);
+            }
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+        
+        ctx.fillStyle = 'white'; ctx.font = '30px sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText('Yükleniyor...', canvas.width / 2, canvas.height / 2);
+    </script>
+</body>
+</html>
